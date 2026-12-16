@@ -44,12 +44,32 @@ inline: ==highlight==  **bold**  __underline__  ~~crossed~~  {red}coloured ink{/
 \$  = a dollar sign      $...$ inline maths      $$...$$ alone on a line = displayed formula
 ```
 
+**Name and ID.** Never ask for them and never add them on your own. Only when the user asks for a header, put `@header Name | ID` on a line of its own: it is written above the first ruled line of page 1, first part on the left, last part on the right.
+
 **Maths.** Put every formula in `$...$`, even a short one like `$x^2$` or `$E_2$`. Supported:
 `\frac{a}{b}`, `\sum_{k=1}^{n}`, `\prod`, `\int_a^b`, `\lim_{n \to +\infty}`, `\sqrt{x}`, `\sqrt[3]{x}`, `x^{n+1}`, `x_i`, `\left( ... \right)`, `\binom{n}{k}`, `\vec{u}`, `\bar{x}`, `\mathbb{R}`, `\text{...}`, `\mid`, Greek letters, `\in \subset \cup \cap \emptyset \forall \exists \leq \geq \neq \approx \pm \times \cdot \infty \to \implies \iff`, and spaces `\, \; \quad`.
 
 Write decimals as the source does (`0,81` or `0.81`), and large numbers as `50\,000` inside maths. Write intervals as they are read: `$[0, 1[$`. Put big formulas on their own `$$...$$` line. A formula too wide for the page is shrunk to fit, but splitting a long one at `=` onto two lines looks more natural.
 
 Save the page as `notes.md`.
+
+**Tables and diagrams** are drawn by hand in the same ink, in place among the text: tables, function plots, circles, polar plots, bar charts, histograms, pie charts, Bode, Nyquist and root locus plots, block diagrams, circuits and flowcharts. Never draw them another way (no matplotlib, no pasted image). **Before writing any diagram, read `references/diagrams.md`** for the syntax. Blocks look like this:
+
+````
+```bode
+tf: 100/((s+2)(s+10))
+```
+````
+
+A table is a normal Markdown table. Every example is in `examples/diagrams-gallery.md`.
+
+Ruler, grid and colour are the user's choice:
+
+- **Ruler.** The default is freehand. If the request has a diagram made of straight lines (table, block diagram, circuit, flowchart, bar chart, straight-line graph) and the user has not said which they want, ask once: *"Straight lines with a ruler, or freehand?"* If they do not answer or do not mind, use freehand. For a ruler, add `ruler: yes` to the block, or `--ruler` for the whole document, tables included. Curves are always freehand.
+- **Axes** are ruled whatever the choice. Use `axes: freehand` only if asked.
+- **Grid.** None by default. Add `grid: yes` only when the user asks for it.
+- **Notes on a plot.** None by default. Only when the user asks: `slopes: yes` (dB/dec on each piece) and `parts: yes` (phase of each pole and zero) on a `bode` block, `note: (x,y) text` on `plot` and `bode`.
+- **Colour.** One ink for the whole diagram, always, unless the user asks for colours. Name the curves instead (`curve: sin(x) | sin x`): they come out solid, dashed and long-dashed. If colours are asked for: `curve: {red} sin(x) | sin x`.
 
 ## Step 3: render
 
@@ -66,14 +86,17 @@ That gives the default: a notebook photo, squared paper, blue ink, default handw
 | `--hand` | **default**, or a folder made by `build-hand` or `learn` |
 | `--font` | use a handwriting font instead: caveat, kalam, patrick, gochi, indie, playpen |
 | `--ink` | **blue** (notebook) or **black** (ipad), red, green, purple, pencil |
-| `--page` | **a4**, letter, ipad, ipad-landscape |
+| `--page` | **a4**, letter, large (taller and wider exercise-book sheet, same writing size), ipad, ipad-landscape |
+| `--ruler` | straight lines of tables and diagrams along a ruler (default: freehand) |
+| `--on-lines` | letters rest on the ruled lines instead of drifting through them (`lines`, `college`, `seyes`); fractions take two lines |
+| `--no-holes` | notebook photo without punch holes (`large` never has them) |
 | `--seed N` | the same page every time; change N for another take |
 
 Use `-o notes.png` to get images (`notes-1.png`, `notes-2.png`, and so on) instead of a PDF.
 
 ## Step 4: check, then deliver
 
-Look at page 1 (render a PNG if you cannot view PDFs). Check that no line runs off the page or overlaps another, and that every number matches the source. Then give the file.
+Look at page 1 (render a PNG if you cannot view PDFs). Check that no line runs off the page or overlaps another, and that every number matches the source. For a diagram, also check its values, corner points, signs and labels against the source, and that no label covers a line. Then give the file.
 
 ## Learning a handwriting from photos
 
@@ -93,7 +116,7 @@ This works from any pages the person already wrote. They do not need to fill any
 3. **Build:** `python scripts/handnotes.py build-hand hand-work hand-work/labels.json -o their-hand`
    This normalises sizes and ink strength, drops badly cut samples, and builds missing letters from the writer's own strokes (u from n, m from two n, w from two v, r, q). Accents (é è à ê ç ë) are drawn on their own plain letter. It prints the letters a font still stands in for.
 
-4. **Check one render.** Look at a page and zoom on any letter that looks broken or too faint. Find its samples in the `their-hand/glyphs` files listed in `their-hand/hand.json`, remove the bad label, and build again.
+4. **Check one render.** Look at a page and zoom on any letter that looks broken or too faint. Find its samples in the `their-hand/glyphs` files listed in `their-hand/hand.json`, remove the bad label, and build again. To drop one sample without rebuilding, add `"skip": true` to its entry in `hand.json`. `"space": 1.45` at the top of `hand.json` sets the gap between words, in x-heights (default 0.95): measure it on the photos.
 
 Keep the `their-hand` folder: it is their handwriting. Offer to zip it so they can reuse it next time.
 

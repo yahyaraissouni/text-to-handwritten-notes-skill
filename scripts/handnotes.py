@@ -21,6 +21,9 @@ Notes markup (one idea per line):
     [ ] item / [x]     checkbox
     ---                hand-drawn separator
     (blank line)       skip a line
+    | a | b |          freehand table; a |---|---| row under the first makes it a header
+    ```plot ```bode ```nyquist ```rootlocus ```polar ```bar ```histogram ```pie
+    ```block ```circuit ```flow   hand-drawn diagrams, see SKILL.md
 Inline:
     ==text==  highlighter      =={pink}text==  other colour (yellow green pink blue orange)
     **text**  bold             __text__  underline       ~~text~~  crossed out
@@ -42,6 +45,10 @@ import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import diagrams  # noqa: E402
+import sketch  # noqa: E402
+
 FONT_DIRS = [HERE.parent / "fonts", HERE / "fonts", Path.cwd() / "fonts", Path.cwd()]
 FONTS = {
     "caveat": "Caveat.ttf",
@@ -69,6 +76,7 @@ HIGHLIGHTS = {
 PAGES = {  # pixels at 150 dpi, physical width in mm
     "a4": ((1240, 1754), 210),
     "letter": ((1275, 1650), 216),
+    "large": ((1404, 2232), 237.8),  # tall exercise-book sheet: same writing size as a4, more paper
     "ipad": ((1536, 2048), 210),
     "ipad-landscape": ((2048, 1536), 280),
 }
@@ -218,8 +226,11 @@ class HandSource:
         self.dir = Path(folder)
         meta = json.loads((self.dir / "hand.json").read_text())
         self.xh_px = meta["xheight_px"]
+        self.space_k = float(meta.get("space", 0.95))  # gap between words, in x-heights
         self.glyphs = {}
         for g in meta["glyphs"]:
+            if g.get("skip"):  # sample kept on disk but not used (reads as another character)
+                continue
             img = Image.open(self.dir / g["file"]).convert("L")
             self.glyphs.setdefault(g["char"], []).append((img, g["baseline"]))
         self.fallback = fallback
@@ -349,7 +360,7 @@ class HandSource:
         return m, pad, pad + base * s, w + xh * self.gap
 
     def space(self, xh):
-        return xh * 0.95
+        return xh * self.space_k
 
 
 # --------------------------------------------------------------------------- iPad engine
@@ -440,6 +451,8 @@ def PencilHandSource(hand):
                         g.save(f)
                     except OSError:
                         pass
+            if (np.asarray(g) > 100).sum() < 0.3 * (np.asarray(img) > 100).sum():  # a dot shrinks to nothing: keep it
+                g = img
             out.append((g, base))
         ph.glyphs[c] = out
     return ph
@@ -492,8 +505,30 @@ def parse_inline(text, base):
 
 def parse_blocks(src):
     blocks = []
-    for raw in src.splitlines():
+    lines = iter(src.splitlines())
+    for raw in lines:
         line = raw.rstrip()
+        fence = re.fullmatch(r"\s*```\s*(%s)\s*" % "|".join(diagrams.KINDS), line)
+        if fence:
+            body = []
+            for ln in lines:
+                if ln.strip() == "```":
+                    break
+                body.append(ln)
+            else:
+                raise sketch.SketchError(f"```{fence.group(1)} block is never closed")
+            blocks.append({"kind": fence.group(1), "spec": sketch.parse_spec(body)})
+            continue
+        if re.fullmatch(r"\s*\|.*\|\s*", line):
+            cells = sketch.split_row(line)
+            if not blocks or blocks[-1]["kind"] != "table":
+                blocks.append({"kind": "table", "rows": [], "header": False})
+            t = blocks[-1]
+            if sketch.is_rule_row(cells):
+                t["header"] = t["header"] or len(t["rows"]) == 1
+            elif cells:
+                t["rows"].append(cells)
+            continue
         if not line.strip():
             blocks.append({"kind": "blank"})
             continue
@@ -502,6 +537,8 @@ def parse_blocks(src):
         b = {"kind": "text", "level": indent, "text": s}
         if re.fullmatch(r"-{3,}|_{3,}|\*{3,}", s):
             b = {"kind": "rule"}
+        elif s.startswith("@header "):
+            b = {"kind": "header", "parts": [p.strip() for p in s[8:].split("|") if p.strip()]}
         elif s.startswith("### "):
             b = {"kind": "h3", "text": s[4:]}
         elif s.startswith("## "):
@@ -531,7 +568,7 @@ def parse_blocks(src):
 
 # --------------------------------------------------------------------------- paper
 
-def make_paper(kind, size, line_h, first_base, margin_x, mm, rng):
+def make_paper(kind, size, line_h, first_base, margin_x, mm, rng, last=None):
     W, H = size
     bg = (255, 255, 255) if kind in ("grid", "dots", "blank", "lines") else (252, 251, 246)
     img = Image.new("RGB", size, bg)
@@ -572,7 +609,7 @@ def make_paper(kind, size, line_h, first_base, margin_x, mm, rng):
     elif kind in ("lines", "college"):
         col = (170, 196, 232)  # notebook blue
         y = first_base
-        while y < H - line_h * 0.3:
+        while y < (last or H - line_h * 0.3):
             d.line([(0, y), (W, y)], fill=col, width=2)
             y += line_h
         mx = margin_x - 0.45 * line_h  # red margin line, like a real lined notebook
@@ -792,8 +829,9 @@ def hcat(boxes):
 
 
 class MathLayout:
-    def __init__(self, metrics, display=False):
+    def __init__(self, metrics, display=False, rest=0):
         self.cm = metrics  # (char, xh) -> (advance, ascent, descent)
+        self.rest = rest  # height of a ruled line when the writing rests on the lines, else 0
         self.display = display
 
     def char(self, c, xh, level):
@@ -859,7 +897,7 @@ class MathLayout:
                 w = max(w, sup.w)
             if n[3] is not None:
                 sub = self.lay(n[3], sxh, level + 1)
-                y = -max(xh * 0.38, base.d + xh * 0.15)
+                y = -max(xh * (0.22 if self.rest else 0.38), base.d + xh * (0.0 if self.rest else 0.15))
                 out.place(sub, base.w + xh * 0.04, y)
                 out.d = max(out.d, -y + sub.d)
                 w = max(w, sub.w)
@@ -872,6 +910,14 @@ class MathLayout:
             w = max(num.w, den.w) + xh * 0.5
             axis, gap = xh * 0.55, xh * 0.3
             out = MBox(w + xh * 0.2)
+            if self.rest and level == 0 and den.a + xh * 0.6 < self.rest:
+                # on ruled paper: top on this line, bar just under it, bottom on the next line
+                out.place(num, xh * 0.1 + (w - num.w) / 2, num.d)
+                out.place(den, xh * 0.1 + (w - den.w) / 2, -self.rest)
+                if len(n) < 4:
+                    out.items.append(("pen", [(xh * 0.1, -xh * 0.3), (xh * 0.1 + w, -xh * 0.3)], 0.11))
+                out.a, out.d = num.d + num.a, self.rest + den.d
+                return out
             out.place(num, xh * 0.1 + (w - num.w) / 2, axis + gap + num.d)
             out.place(den, xh * 0.1 + (w - den.w) / 2, axis - gap - den.a)
             if len(n) < 4:
@@ -1066,13 +1112,22 @@ class Page:
         return out
 
 
-class Renderer:
+class Renderer(diagrams.DiagramMixin):
+    parse_inline = staticmethod(parse_inline)
+
     def __init__(self, source, paper="grid", page="a4", size="medium", ink="black",
-                 accent="blue", important="red", bullet="arrow", seed=None, mess=1.0, drift=0.0, pen="ballpoint"):
+                 accent="blue", important="red", bullet="arrow", seed=None, mess=1.0, drift=0.0, pen="ballpoint", ruler=False, on_lines=False):
+        self.ruler = self.ruled = ruler  # straight lines of tables and diagrams along a ruler
+        self.axes_ruled = True
+        self.rest = on_lines and paper in ("lines", "college", "seyes")  # letters sit on the ruled line, never through it
         self.src = source
         self.rng = random.Random(seed)
         (self.W, self.H), width_mm = PAGES[page]
         self.mm = self.W / width_mm
+        self.page_name = page
+        large = page == "large"
+        ref_w = PAGES["a4"][0][0] if large else self.W  # the width the writing is sized from
+        self.unit = ref_w / 1240
         self.paper_kind = paper
         if paper == "seyes":
             self.line_h = 8 * self.mm
@@ -1081,7 +1136,7 @@ class Renderer:
             self.line_h = 7.1 * self.mm * SIZES[size] ** 0.5
             self.xh = 0.33 * self.line_h * SIZES[size] ** 0.5
         else:
-            self.line_h = 0.058 * self.W * SIZES[size]
+            self.line_h = 0.058 * ref_w * SIZES[size]
             self.xh = 0.30 * self.line_h
         if paper == "squared":
             self.line_h = 8.5 * self.mm * SIZES[size] ** 0.5
@@ -1089,6 +1144,11 @@ class Renderer:
         self.margin_x = (32 if paper in ("seyes", "college", "squared", "lines") else 22) * self.mm
         self.right = self.W - 16 * self.mm
         self.first_base = (30 if paper in ("seyes", "college", "squared") else 24) * self.mm
+        self.bottom = self.H - 14 * self.mm  # lowest line that is written on
+        if large:  # measured on real sheets: blank strip on top, narrow margin
+            row = 12.2 * self.mm
+            self.margin_x, self.right = 2.2 * row, self.W - 1.0 * row
+            self.first_base, self.bottom = 3.3 * row, self.H - 2.2 * row
         if paper == "seyes":
             self.first_base = round(self.first_base / self.line_h) * self.line_h
         self.ink, self.accent, self.important = ink, accent, important
@@ -1103,18 +1163,19 @@ class Renderer:
     # page / line bookkeeping
     def new_page(self):
         paper = make_paper(self.paper_kind, (self.W, self.H), self.line_h, self.first_base,
-                           self.margin_x, self.mm, self.rng)
+                           self.margin_x, self.mm, self.rng,
+                           self.bottom + 1 if self.page_name == "large" else None)
         self.page = Page(paper, INKS, self.pen)
         self.pages.append(self.page)
         self.base = self.first_base
 
     def next_line(self, n=1):
         self.base += self.line_h * n
-        if self.base > self.H - 14 * self.mm:
+        if self.base > self.bottom:
             self.new_page()
 
     def ensure_room(self, n=1):
-        if self.base + self.line_h * (n - 1) > self.H - 14 * self.mm:
+        if self.base + self.line_h * (n - 1) > self.bottom:
             self.new_page()
 
     # drawing primitives
@@ -1254,11 +1315,12 @@ class Renderer:
         return DRAWN[c] * xh
 
     def math_box(self, src, xh, display=False):
-        key = (src, round(xh, 2), display)
+        rest = self.line_h if self.rest else 0
+        key = (src, round(xh, 2), display, rest)
         if key not in self._math:
             try:
                 tree = MathParser(src).expr()
-                self._math[key] = MathLayout(self.src.metrics, display).lay(tree, xh)
+                self._math[key] = MathLayout(self.src.metrics, display, rest).lay(tree, xh)
             except Exception:  # never crash on odd LaTeX: write it as text
                 self._math[key] = MathLayout(self.src.metrics, display).text(src, xh)
         return self._math[key]
@@ -1281,6 +1343,8 @@ class Renderer:
                 m = warp_glyph(m, gx * 0.045 * self.mess, self.rng)
                 m = m.rotate(self.j(2.0), resample=Image.BICUBIC, center=(bx, by))
                 px, py = x + it[2], base - it[3]
+                if self.rest and min(abs(it[3]), abs(it[3] + self.line_h)) < 0.5:
+                    py = self.rest_on(c, m, by, py, gx)
                 self.page.stamp(ink, m, px - bx, py - by)
                 if it[0] == "bb":  # blackboard bold: second stroke on the stem
                     w, a, _ = self.src.metrics(c, gx)
@@ -1303,6 +1367,17 @@ class Renderer:
         return s + xh * 0.6
 
     # text
+    def rest_on(self, c, m, by, base, xh):
+        """Baseline that puts the ink of this letter on the ruled line; only tails and commas go below."""
+        gap = 1 + min(abs(self.j(xh * 0.02)), xh * 0.06)
+        if any(ch in "gjpqyμφβρηχ,;" for ch in c):
+            return base - gap - xh * 0.04
+        box = m.point(lambda v: 255 if v > 70 else 0).getbbox()
+        if not box:
+            return base
+        y = base - gap - (box[3] - by)
+        return y if c.isalnum() or c in "()[]|.!?" else min(base, y)
+
     def measure(self, chars, xh):
         if hasattr(self.src, "merge"):
             chars = self.src.merge(chars)
@@ -1349,6 +1424,8 @@ class Renderer:
             if c == " ":
                 prev_space = True
                 adv = self.src.space(xh) * (1 + self.j(0.22))
+                if getattr(self.src, "space_k", 0.95) != 0.95:  # learned spacing: never let two words touch
+                    adv = max(adv, xh * 0.9)
                 placed.append((x, x + adv, st))
                 x += adv
                 continue
@@ -1371,6 +1448,8 @@ class Renderer:
                 m = m.point(lambda v, k=self.rng.uniform(0.86, 1.0): int(v * k))
             wave = math.sin((x - x0_line) / (xh * 9) + wave_ph) * xh * 0.09 * self.mess
             yb = base + (x - x0_line) * line_slope + word_dy + wave + self.j(xh * 0.035)
+            if self.rest:
+                yb = self.rest_on(c, m, by, base + (x - x0_line) * line_slope, gx)
             self.page.stamp(cink, m, x - bx + self.j(xh * 0.02), yb - by)
             adv = adv * (1 + self.j(0.06))
             placed.append((x, x + adv, st))
@@ -1451,6 +1530,8 @@ class Renderer:
                 self.next_line(math.ceil(up / self.line_h))
             self.ensure_room(keep_lines if i == 0 else 1)
             slope = math.tan(math.radians(self.drift * self.rng.uniform(0.6, 1.4) + self.j(0.7)))
+            if self.rest:
+                slope = 0.0
             x = x_text + self.j(xh * 0.22) + (self.base - self.first_base) * math.tan(math.radians(self.drift * 0.25))
             if i == 0 and first_prefix:
                 first_prefix(self.base)
@@ -1465,12 +1546,31 @@ class Renderer:
             if i < len(lines) - 1:
                 self.next_line()
 
+    def page_header(self, parts):
+        """Name, ID and so on above the first line of page 1: first part left, last part right."""
+        xh, n = self.xh, len(parts)
+        y = self.first_base - self.line_h * (1.1 if self.first_base > 2 * self.line_h else 0.9)
+        rest, self.rest = self.rest, False
+        chars = [parse_inline(p, {}) for p in parts]
+        ws = [self.measure(c, xh) for c in chars]
+        if sum(ws) + xh * 2 * (n - 1) > self.right - self.margin_x:
+            sys.exit("header: too long for one line")
+        gap = (self.right - self.margin_x - sum(ws)) / max(1, n - 1)
+        x = self.margin_x
+        for c, w in zip(chars, ws):
+            self.write_chars(c, x, y, xh, self.ink, 0.0)
+            x += w + gap
+        self.rest = rest
+
     def render(self, blocks):
         xh = self.xh
         indent_unit = self.line_h * 0.9
         first = True
         prev = None
-        for b in blocks:
+        for b in [b for b in blocks if b["kind"] == "header"]:
+            self.page_header(b["parts"])
+        blocks = [b for b in blocks if b["kind"] != "header"]
+        for bi, b in enumerate(blocks):
             k = b["kind"]
             if not first:
                 self.next_line(2 if k in ("h1", "h2") and prev != "blank" else 1)
@@ -1479,6 +1579,9 @@ class Renderer:
                 first = False
                 continue
             first = False
+            if k in ("h1", "h2", "h3"):  # keep a heading with the diagram under it
+                after = next((c["kind"] for c in blocks[bi + 1:] if c["kind"] != "blank"), None)
+                self.ensure_room(diagrams.KEEP.get(after, 1))
             level = b.get("level", 0)
             x = self.margin_x + level * indent_unit
             st = {}
@@ -1502,6 +1605,13 @@ class Renderer:
                 y = self.base - xh * 0.5
                 self.draw_strokes(self.ink, [wobble_points((self.margin_x, y), (self.right, y + self.j(3)),
                                                            xh * 0.08, self.rng)], xh * 0.08)
+            elif k == "table":
+                if b["rows"]:
+                    self.table(b["rows"], b["header"])
+            elif k in diagrams.KINDS:
+                rest, self.rest = self.rest, False  # labels go where the drawing needs them
+                self.diagram(k, b["spec"])
+                self.rest = rest
             elif k == "bullet":
 
                 def pre(base, x=x, level=level):
@@ -1514,7 +1624,10 @@ class Renderer:
                 def pre(base, x=x, num=num):
                     self.write_chars(num, x, base, xh, self.ink, 0)
 
-                self.paragraph(parse_inline(b["text"], st), x + xh * 2.1, xh, self.ink, first_prefix=pre)
+                gap = xh * 2.1
+                if self.rest:  # keep the text clear of a wide number such as 3) or 12.
+                    gap = max(gap, self.measure(num, xh) + xh * 0.8)
+                self.paragraph(parse_inline(b["text"], st), x + gap, xh, self.ink, first_prefix=pre)
             elif k == "arrow":
                 def pre(base, x=x):
                     self.arrow(x, base, self.ink, xh)
@@ -1543,10 +1656,15 @@ class Renderer:
                     k = max(0.55, avail / box.w * 0.98)
                     box = self.math_box(b["text"], xh * 1.1 * k, display=True)
                 n = max(1, math.ceil((box.a + box.d + xh * 0.6) / self.line_h))
+                if self.rest:
+                    up = max(0, math.ceil((box.a - self.line_h * 0.85) / self.line_h))
+                    n = 1 + up + max(0, math.ceil((box.d - self.line_h * 0.3) / self.line_h))
                 self.ensure_room(n)
                 top = self.base - self.line_h * 0.72
                 bottom = self.base + (n - 1) * self.line_h + self.line_h * 0.28
                 yb = (top + bottom) / 2 + (box.a - box.d) / 2
+                if self.rest:
+                    yb = self.base + up * self.line_h
                 self.draw_math(box, x + indent, yb, self.ink)
                 if n > 1:
                     self.next_line(n - 1)
@@ -1557,7 +1675,7 @@ class Renderer:
         return [p.finish() for p in self.pages]
 
 
-def photoize(page, rng, mm):
+def photoize(page, rng, mm, punched=True):
     """Make a clean page look like a phone photo of a real notebook sheet."""
     W, H = page.size
     nr = np.random.default_rng(rng.randint(0, 1 << 30))
@@ -1592,6 +1710,8 @@ def photoize(page, rng, mm):
     holes = []
     for fy in (0.12, 0.5, 0.88):
         holes.append((9 * mm + rng.uniform(-2, 2), H * fy + rng.uniform(-8, 8)))
+    if not punched:
+        holes = []
     ss = 4  # draw the cut at 4x and shrink, for a clean anti-aliased edge
     hm = Image.new("L", (W, H), 0)
     for cx, cy in holes:
@@ -2146,6 +2266,10 @@ def main(argv=None):
     r.add_argument("--bullet", default="arrow", choices=["arrow", "dot", "dash"])
     r.add_argument("--size", default="medium", choices=list(SIZES))
     r.add_argument("--mess", type=float, default=None, help="0.5 neat ... 1.5 rushed (default: 0.5 ipad, 1.35 notebook)")
+    r.add_argument("--ruler", action="store_true", help="rule the straight lines of tables and diagrams")
+    r.add_argument("--on-lines", action="store_true",
+                   help="letters rest on the ruled lines instead of drifting through them (lines, college, seyes)")
+    r.add_argument("--no-holes", action="store_true", help="no punch holes in the notebook photo (never on --page large)")
     r.add_argument("--seed", type=int)
 
     sg = sub.add_parser("segment", help="cut letters out of photos of notes already written; makes sheets to label")
@@ -2191,10 +2315,13 @@ def main(argv=None):
                       important=a.important, bullet=a.bullet, seed=a.seed,
                       mess=max(a.mess, 1.35) if photo else (a.mess if a.mess_set else 0.5),  # tablet: tidy writing
                       drift=1.3 if photo else 0.0,
-                      pen="ballpoint" if photo else "digital")
-        pages = rd.render(parse_blocks(text))
+                      pen="ballpoint" if photo else "digital", ruler=a.ruler, on_lines=a.on_lines)
+        try:
+            pages = rd.render(parse_blocks(text))
+        except sketch.SketchError as e:
+            sys.exit(f"diagram: {e}")
         if photo:
-            pages = [photoize(pg, rd.rng, rd.mm) for pg in pages]
+            pages = [photoize(pg, rd.rng, rd.mm, not a.no_holes and a.page != "large") for pg in pages]
         out = save_pages(pages, a.out)
         print(f"wrote {out} ({len(pages)} page{'s' if len(pages) > 1 else ''})")
     elif a.cmd == "segment":

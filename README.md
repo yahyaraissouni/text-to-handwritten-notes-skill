@@ -40,6 +40,18 @@ Ask in plain words:
 
 Maths is drawn by hand: fractions, sums and integrals with bounds, limits, roots, powers and indices, intervals `[0, 1[`, ℝ ℕ, ∀ ∃ ∈ ⊂ ∩ ∪ ∅, and Greek letters. French accents are drawn on the writer's own letters.
 
+### Tables and diagrams
+
+These are drawn by hand too, in the same ink as the text: tables, function plots, circles, polar plots, bar charts, histograms, pie charts, Bode, Nyquist and root locus plots, block diagrams, circuits and flowcharts.
+
+| Polar plot, bar chart | Bode, Nyquist |
+|---|---|
+| ![Polar plot and bar chart](docs/diagrams-polar-bar.jpg) | ![Bode and Nyquist plots](docs/diagrams-bode-nyquist.jpg) |
+| **Root locus, block diagram, circuit** | **Op-amp circuit, flowchart** |
+| ![Root locus, block diagram and circuit](docs/diagrams-block-circuit.jpg) | ![Op-amp circuit and flowchart](docs/diagrams-flowchart.jpg) |
+
+By default they are freehand, in one ink, with no grid. Ask for a ruler, a grid or a colour per curve if you want them. All the examples are in [examples/diagrams-gallery.md](examples/diagrams-gallery.md) and the syntax is in [references/diagrams.md](references/diagrams.md).
+
 ## Install
 
 - **Claude (claude.ai or desktop):** download the zip from [Releases](../../releases), then go to **Settings → Capabilities → Skills → Upload skill**.
@@ -47,7 +59,7 @@ Maths is drawn by hand: fractions, sums and integrals with bounds, limits, roots
   ```bash
   git clone https://github.com/yahyaraissouni/text-to-handwritten-notes-skill ~/.claude/skills/text-to-handwritten-notes
   ```
-- **ChatGPT:** upload the same zip if your ChatGPT has Skills. If it doesn't, create a custom GPT: paste `SKILL.md` into *Instructions*, upload `scripts/handnotes.py`, `fonts/` and `hands/` as *Knowledge*, and turn on *Code Interpreter*.
+- **ChatGPT:** upload the same zip if your ChatGPT has Skills. If it doesn't, create a custom GPT: paste `SKILL.md` into *Instructions*, upload `scripts/handnotes.py`, `scripts/sketch.py`, `scripts/diagrams.py`, `references/diagrams.md`, `fonts/` and `hands/` as *Knowledge*, and turn on *Code Interpreter*.
 - **Without an AI:**
   ```bash
   pip install pillow numpy
@@ -76,10 +88,13 @@ python scripts/handnotes.py render notes.md -o page.pdf --hand my-hand
 | `--hand` | default, a folder from `build-hand`, or none |
 | `--font` | caveat, kalam, patrick, gochi, indie, playpen (instead of a handwriting) |
 | `--ink` | blue, black, red, green, purple, pencil |
-| `--page` | a4, letter, ipad, ipad-landscape |
+| `--page` | a4, letter, large (taller, wider exercise-book sheet), ipad, ipad-landscape |
+| `--ruler` | straight lines of tables and diagrams along a ruler (default: freehand) |
+| `--on-lines` | letters rest on the ruled lines instead of drifting through them (`lines`, `college`, `seyes`) |
+| `--no-holes` | notebook photo without punch holes (`large` never has them) |
 | `--seed N` | the same page every time |
 
-The page format (markup, maths) is described in [SKILL.md](SKILL.md).
+The page format (markup, maths) is described in [SKILL.md](SKILL.md), tables and diagrams in [references/diagrams.md](references/diagrams.md).
 
 ## How it works
 
@@ -95,7 +110,7 @@ The page format (markup, maths) is described in [SKILL.md](SKILL.md).
 - [x] A handwriting learned from any photos of notes, with no template
 - [ ] Joined cursive between letters that were cut separately
 - [ ] Red and blue ink mixed like real notes (titles in red)
-- [ ] Hand-drawn tables and diagrams
+- [x] Hand-drawn tables and diagrams
 
 ## Versions
 
